@@ -13,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import com.error.your_flow.flowui.SongListScreen
+import com.error.your_flow.flowui.approot
 import com.error.your_flow.ui.theme.YourflowTheme
 
 class MainActivity: ComponentActivity() {
@@ -28,8 +29,8 @@ class MainActivity: ComponentActivity() {
                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
-                Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    SongListScreen()
+                Surface(Modifier.fillMaxSize()) {
+                    approot()
                 }
             }
         }
