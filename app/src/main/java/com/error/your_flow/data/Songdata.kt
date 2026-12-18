@@ -1,4 +1,4 @@
-package com.error.your_flow.data
+ package com.error.your_flow.data
 
 data class `song-data`(
     val id: String,
@@ -9,6 +9,8 @@ data class `song-data`(
     val durationMs: Long = 0L,
     val streamUrl: String? = null
 )
+
+typealias Song = `song-data`
 
 data class Album(
     val id: String,

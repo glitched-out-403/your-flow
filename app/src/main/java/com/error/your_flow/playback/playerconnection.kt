@@ -119,7 +119,7 @@ class PlayerConnection(private val ctx: Context) {
     }
 
     fun play(songs: List<`song-data`>, startIndex: Int) {
-        val c = controller ?: return
+        val c = controller ?: run { android.util.Log.e("MyMusic", "controller is NULL"); return }
         c.setMediaItems(songs.map { it.toMediaItem() }, startIndex, 0L)
         c.prepare()
         c.play()
