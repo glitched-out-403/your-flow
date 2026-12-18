@@ -5,4 +5,4 @@
 
 Play from Local media or from the Internet. However you want it.
 
-Change themes, anything. to your specifications.
+Change themes, anything. to your specifications. 
