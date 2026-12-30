@@ -1,5 +1,5 @@
 # your-flow
-(Currently not ready for a first public release lmao. I work on my own time so expect to wait for a while. :p)
+(pre-release out, still missing some features tho.)
 
 'your flow of music, your way.' your-flow. A Music app that's custom to you. How you want it, not how someone else wants it.
 
