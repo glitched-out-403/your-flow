@@ -11,9 +11,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,14 +24,13 @@ import coil.compose.AsyncImage
 fun SearchScreen(onOpenAlbum: (String) -> Unit, vm: SearchViewModel = viewModel()) {
     val query by vm.query.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
-    var showalertdialog by remember { mutableStateOf(true) }
 
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
             value = query,
             onValueChange = { vm.onQueryChange(it) },
             singleLine = true,
-            placeholder = { Text("Search music:") },
+            placeholder = { Text("Search songs, artists, or albums...") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -50,7 +46,7 @@ fun SearchScreen(onOpenAlbum: (String) -> Unit, vm: SearchViewModel = viewModel(
 
         when (val s = state) {
             SearchState.Idle -> Text(
-                "Find some Music to listen to! :p IMPORTANT:SEARCH WITH YOUTUBE API IS BROKEN.",
+                "Type a song or artist name to search YouTube Music! ^_^",
                 Modifier.padding(16.dp)
             )
 
@@ -95,23 +91,5 @@ fun SearchScreen(onOpenAlbum: (String) -> Unit, vm: SearchViewModel = viewModel(
                 }
             }
         }
-    }
-
-    if (showalertdialog) {
-        AlertDialog(
-            onDismissRequest = { showalertdialog = false },
-            title = {
-                Text("cat says notice")
-            },
-            text = {
-                Text("The Youtube search crap is all broken nyaaa. icba to fix it rn so like meow"+
-                "Use Local music for now.")
-            },
-            confirmButton = {
-                TextButton(onClick = { showalertdialog = false }) {
-                    Text("got it!! ^_^")
-                }
-            }
-        )
     }
 }

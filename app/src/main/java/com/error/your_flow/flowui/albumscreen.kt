@@ -44,7 +44,8 @@ class AlbumViewModel(handle: SavedStateHandle) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                uistate.Error(e.localizedMessage ?: e.message ?: "Couldnt load the tracks - ~ -")
+                val detail = e.stackTraceToString().take(300)
+                uistate.Error("Unable to load track ($albumId):\n${e.localizedMessage ?: e.message}\n\nTrace:\n$detail")
             }
         }
     }

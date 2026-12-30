@@ -18,9 +18,9 @@ data class InvidiousVideoResponse(
     val formatStreams: List<InvidiousFormat>? = emptyList()
 )
 data class InvidiousFormat(
-    val url: String?=null,
-    val type: String?=null,
-    val bitrate: String?=null,
-    val container: String?=null,
-    val encoding: String?=null
+    val url: String? = null,
+    val type: String? = null,
+    val bitrate: Long? = null,
+    val container: String? = null,
+    val encoding: String? = null
 )

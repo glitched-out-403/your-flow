@@ -1,9 +1,9 @@
 package com.error.your_flow.data
 
+import android.util.Log
 import com.google.gson.GsonBuilder
-import okhttp3.Interceptor
+import com.google.gson.JsonObject
 import okhttp3.OkHttpClient
-import okhttp3.Response
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.Body
@@ -11,191 +11,129 @@ import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Path
-import retrofit2.http.Query
-import java.io.IOException
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import java.net.CookieManager
+import java.net.CookiePolicy
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
-// --- Cobalt API ---
-
-data class CobaltRequest(
-    val url: String,
-    val downloadMode: String = "audio",
-    val audioFormat: String = "best"
-)
-
-data class CobaltResponse(
-    val status: String? = null,
-    val url: String? = null,
-    val text: String? = null
-)
-
-interface CobaltApi {
-    @POST(".")
-    suspend fun getStream(@Body request: CobaltRequest): CobaltResponse
+val sharedCookieManager = CookieManager().apply {
+    setCookiePolicy(CookiePolicy.ACCEPT_ALL)
 }
 
-fun buildCobaltApi(): CobaltApi {
-    val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .addInterceptor { chain ->
-            val req = chain.request().newBuilder()
-                .header("Accept", "application/json")
-                .header("Content-Type", "application/json")
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                .build()
-            chain.proceed(req)
+val sharedCookieJar = object : CookieJar {
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        val cookieHeaders = mapOf("Set-Cookie" to cookies.map { it.toString() })
+        try {
+            sharedCookieManager.put(url.toUri(), cookieHeaders)
+        } catch (_: Exception) {}
+    }
+
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val cookieMap = try {
+            sharedCookieManager.get(url.toUri(), emptyMap())
+        } catch (_: Exception) {
+            emptyMap()
         }
-        .build()
-
-    return Retrofit.Builder()
-        .baseUrl("https://api.cobalt.tools/")
-        .client(client)
-        .addConverterFactory(GsonConverterFactory.create())
-        .build()
-        .create(CobaltApi::class.java)
+        val cookies = mutableListOf<Cookie>()
+        val cookieStrings = cookieMap["Cookie"] ?: cookieMap["cookie"] ?: emptyList()
+        for (header in cookieStrings) {
+            for (cookieStr in header.split(";")) {
+                val trimmed = cookieStr.trim()
+                if (trimmed.isNotEmpty()) {
+                    Cookie.parse(url, trimmed)?.let { cookies.add(it) }
+                }
+            }
+        }
+        return cookies
+    }
 }
 
-// --- YouTube Official InnerTube API ---
+fun getUnsafeOkHttpClientBuilder(): OkHttpClient.Builder {
+    val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    })
 
-data class InnertubePlayerRequest(
-    val context: InnertubeContext,
+    val sslContext = SSLContext.getInstance("SSL")
+    sslContext.init(null, trustAllCerts, SecureRandom())
+
+    return OkHttpClient.Builder()
+        .cookieJar(sharedCookieJar)
+        .sslSocketFactory(sslContext.socketFactory, trustAllCerts[0] as X509TrustManager)
+        .hostnameVerifier(HostnameVerifier { _, _ -> true })
+}
+
+// --- Official Metrolist YouTube Music Engine Models ---
+
+data class MetrolistPlayerRequest(
+    val context: MetrolistPlayerContext,
     val videoId: String,
-    val playbackContext: InnertubePlaybackContext = InnertubePlaybackContext(),
-    val contentCheckOk: Boolean = true,
-    val racyCheckOk: Boolean = true
+    val playbackContext: MetrolistPlaybackContext? = null
 )
 
-data class InnertubePlaybackContext(
-    val contentPlaybackContext: InnertubeContentPlaybackContext = InnertubeContentPlaybackContext()
+data class MetrolistPlaybackContext(
+    val contentPlaybackContext: MetrolistContentPlaybackContext = MetrolistContentPlaybackContext()
 )
 
-data class InnertubeContentPlaybackContext(
-    val html5Preference: String = "HTML5_PREFER_FORMAT_22"
+data class MetrolistContentPlaybackContext(
+    val html5Preference: String = "HTML5_PREF_WANTS",
+    val signatureTimestamp: Long = 19800L
 )
 
-data class InnertubeSearchRequest(
-    val context: InnertubeContext = InnertubeContext(
-        client = InnertubeClient(clientName = "WEB_REMIX", clientVersion = "1.20240101.01.00")
-    ),
+data class MetrolistPlayerContext(
+    val client: MetrolistClient,
+    val user: MetrolistUser? = null,
+    val thirdParty: MetrolistThirdParty? = null
+)
+
+data class MetrolistThirdParty(
+    val embedUrl: String
+)
+
+data class MetrolistSearchRequest(
+    val context: MetrolistSearchContext = MetrolistSearchContext(),
     val query: String,
-    val params: String? = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+    val params: String? = null
 )
 
-data class InnertubeSearchResponse(
-    val contents: InnertubeSearchContents? = null
+data class MetrolistSearchContext(
+    val client: MetrolistClient = MetrolistClient(clientName = "WEB_REMIX", clientVersion = "1.20240101.01.00"),
+    val user: MetrolistUser = MetrolistUser(enableSafetyMode = false, lockedSafetyMode = false)
 )
 
-data class InnertubeSearchContents(
-    val tabbedSearchResultsRenderer: InnertubeTabbedSearchResults? = null
+data class MetrolistUser(
+    val enableSafetyMode: Boolean = false,
+    val lockedSafetyMode: Boolean = false
 )
 
-data class InnertubeTabbedSearchResults(
-    val tabs: List<InnertubeTab>? = null
-)
-
-data class InnertubeTab(
-    val tabRenderer: InnertubeTabRenderer? = null
-)
-
-data class InnertubeTabRenderer(
-    val content: InnertubeTabContent? = null
-)
-
-data class InnertubeTabContent(
-    val sectionListRenderer: InnertubeSectionListRenderer? = null
-)
-
-data class InnertubeSectionListRenderer(
-    val contents: List<InnertubeSectionContent>? = null
-)
-
-data class InnertubeSectionContent(
-    val musicShelfRenderer: InnertubeMusicShelfRenderer? = null
-)
-
-data class InnertubeMusicShelfRenderer(
-    val contents: List<InnertubeShelfItem>? = null
-)
-
-data class InnertubeShelfItem(
-    val musicTwoRowItemRenderer: InnertubeTwoRowItem? = null,
-    val musicResponsiveListItemRenderer: InnertubeResponsiveListItem? = null
-)
-
-data class InnertubeTwoRowItem(
-    val title: InnertubeRuns? = null,
-    val subtitle: InnertubeRuns? = null,
-    val navigationEndpoint: InnertubeNavigationEndpoint? = null,
-    val thumbnailRenderer: InnertubeThumbnailRenderer? = null
-)
-
-data class InnertubeResponsiveListItem(
-    val flexColumns: List<InnertubeFlexColumn>? = null,
-    val navigationEndpoint: InnertubeNavigationEndpoint? = null,
-    val thumbnail: InnertubeThumbnailRenderer? = null
-)
-
-data class InnertubeFlexColumn(
-    val musicResponsiveListItemFlexColumnRenderer: InnertubeFlexColumnRenderer? = null
-)
-
-data class InnertubeFlexColumnRenderer(
-    val text: InnertubeRuns? = null
-)
-
-data class InnertubeRuns(
-    val runs: List<InnertubeRun>? = null
-) {
-    fun getText(): String = runs?.joinToString("") { it.text ?: "" } ?: ""
-}
-
-data class InnertubeRun(
-    val text: String? = null,
-    val navigationEndpoint: InnertubeNavigationEndpoint? = null
-)
-
-data class InnertubeNavigationEndpoint(
-    val watchEndpoint: InnertubeWatchEndpoint? = null
-)
-
-data class InnertubeWatchEndpoint(
-    val videoId: String? = null
-)
-
-data class InnertubeThumbnailRenderer(
-    val musicThumbnailRenderer: InnertubeMusicThumbnailRenderer? = null,
-    val croppedSquareThumbnailRenderer: InnertubeMusicThumbnailRenderer? = null
-)
-
-data class InnertubeMusicThumbnailRenderer(
-    val thumbnail: InnertubeThumbnails? = null
-)
-
-data class InnertubeThumbnails(
-    val thumbnails: List<InnertubeThumbnail>? = null
-)
-
-data class InnertubeThumbnail(
-    val url: String? = null,
-    val width: Int? = null,
-    val height: Int? = null
-)
-
-data class InnertubeContext(
-    val client: InnertubeClient
-)
-
-data class InnertubeClient(
-    val clientName: String = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-    val clientVersion: String = "2.0",
+data class MetrolistClient(
+    val clientName: String,
+    val clientVersion: String,
+    val deviceModel: String? = null,
+    val osName: String? = null,
+    val osVersion: String? = null,
     val hl: String = "en",
     val gl: String = "US"
 )
 
 data class InnertubePlayerResponse(
+    val playabilityStatus: InnertubePlayabilityStatus? = null,
     val videoDetails: InnertubeVideoDetails? = null,
     val streamingData: InnertubeStreamingData? = null
+)
+
+data class InnertubePlayabilityStatus(
+    val status: String? = null,
+    val reason: String? = null
 )
 
 data class InnertubeVideoDetails(
@@ -222,56 +160,87 @@ data class InnertubeFormat(
     fun getAudioUrl(): String? {
         if (!url.isNullOrEmpty()) return url
         val cipherText = signatureCipher ?: cipher ?: return null
-        return cipherText.split("&")
+        val rawUrl = cipherText.split("&")
             .firstOrNull { it.startsWith("url=") }
             ?.substringAfter("url=")
+            ?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: return null
+
+        val sig = cipherText.split("&")
+            .firstOrNull { it.startsWith("s=") || it.startsWith("sig=") || it.startsWith("signature=") }
+            ?.substringAfter("=")
             ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+
+        val paramName = cipherText.split("&")
+            .firstOrNull { it.startsWith("sp=") }
+            ?.substringAfter("=") ?: "sig"
+
+        return if (!sig.isNullOrEmpty() && !rawUrl.contains("&$paramName=") && !rawUrl.contains("?$paramName=")) {
+            if (rawUrl.contains("?")) "$rawUrl&$paramName=$sig" else "$rawUrl?$paramName=$sig"
+        } else {
+            rawUrl
+        }
     }
 }
 
-interface InnertubeApi {
-    @POST("youtubei/v1/player")
-    suspend fun getPlayer(
-        @Body request: InnertubePlayerRequest,
-        @Header("X-YouTube-Client-Name") clientNameHeader: String = "85",
-        @Header("X-YouTube-Client-Version") clientVersionHeader: String = "2.0"
-    ): InnertubePlayerResponse
-
+interface YtMusicApi {
     @POST("youtubei/v1/search")
     suspend fun search(
-        @Body request: InnertubeSearchRequest,
+        @Body request: MetrolistSearchRequest,
         @Header("X-YouTube-Client-Name") clientNameHeader: String = "67",
         @Header("X-YouTube-Client-Version") clientVersionHeader: String = "1.20240101.01.00"
-    ): InnertubeSearchResponse
+    ): JsonObject
+
+    @POST("youtubei/v1/player")
+    suspend fun getPlayer(
+        @Body request: MetrolistPlayerRequest,
+        @Header("X-YouTube-Client-Name") clientNameHeader: String = "67",
+        @Header("X-YouTube-Client-Version") clientVersionHeader: String = "1.20240101.01.00"
+    ): InnertubePlayerResponse
 }
 
-fun buildInnertubeApi(): InnertubeApi {
+interface YtMainApi {
+    @POST("youtubei/v1/player")
+    suspend fun getPlayer(
+        @Body request: MetrolistPlayerRequest,
+        @Header("X-YouTube-Client-Name") clientNameHeader: String,
+        @Header("X-YouTube-Client-Version") clientVersionHeader: String
+    ): InnertubePlayerResponse
+}
+
+fun buildYtMusicApi(): YtMusicApi {
     val gson = GsonBuilder().setLenient().create()
-    val client = OkHttpClient.Builder()
+    val client = getUnsafeOkHttpClientBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val req = chain.request()
-            val headerClientName = req.header("X-YouTube-Client-Name") ?: "85"
-            val headerClientVersion = req.header("X-YouTube-Client-Version") ?: "2.0"
+            val headerClientName = req.header("X-YouTube-Client-Name") ?: "67"
+            val headerClientVersion = req.header("X-YouTube-Client-Version") ?: "1.20240101.01.00"
 
             val userAgent = when (headerClientName) {
-                "85" -> "Mozilla/5.0 (PlayStation 4 9.00) AppleWebKit/605.1.15 (KHTML, like Gecko)"
-                "67" -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
                 "21" -> "com.google.android.apps.youtube.music/6.02.53 (Linux; U; Android 13; en_US)"
+                "61" -> "google-play-services/24.16.16 (Linux; U; Android 14; en_US)"
+                "3" -> "com.google.android.youtube/19.05.36 (Linux; U; Android 11; en_US)"
                 "5" -> "com.google.ios.youtube/19.09.3 (iPhone; CPU iPhone OS 17_3 like Mac OS X; en_US)"
                 else -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
             }
 
-            val newRequest = req.newBuilder()
+            val newReq = req.newBuilder()
                 .header("User-Agent", userAgent)
                 .header("Content-Type", "application/json")
                 .header("Accept", "*/*")
                 .header("Origin", "https://music.youtube.com")
+                .header("Referer", "https://music.youtube.com/")
                 .header("X-YouTube-Client-Name", headerClientName)
                 .header("X-YouTube-Client-Version", headerClientVersion)
                 .build()
-            chain.proceed(newRequest)
+
+            val response = chain.proceed(newReq)
+            if (!response.isSuccessful) {
+                val errBody = response.peekBody(1024).string()
+                Log.e("YtMusicApi", "HTTP ${response.code} error for ${newReq.url}: $errBody")
+            }
+            response
         }
         .build()
 
@@ -280,100 +249,99 @@ fun buildInnertubeApi(): InnertubeApi {
         .client(client)
         .addConverterFactory(GsonConverterFactory.create(gson))
         .build()
-        .create(InnertubeApi::class.java)
+        .create(YtMusicApi::class.java)
+}
+
+fun buildYtMainApi(): YtMainApi {
+    val gson = GsonBuilder().setLenient().create()
+    val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    })
+    val sslContext = SSLContext.getInstance("SSL")
+    sslContext.init(null, trustAllCerts, SecureRandom())
+
+    val client = OkHttpClient.Builder()
+        .sslSocketFactory(sslContext.socketFactory, trustAllCerts[0] as X509TrustManager)
+        .hostnameVerifier(HostnameVerifier { _, _ -> true })
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val req = chain.request()
+            val headerClientName = req.header("X-YouTube-Client-Name") ?: "61"
+            val headerClientVersion = req.header("X-YouTube-Client-Version") ?: "1.9"
+
+            val userAgent = when (headerClientName) {
+                "61" -> "google-play-services/24.16.16 (Linux; U; Android 14; en_US)"
+                "3" -> "com.google.android.youtube/19.05.36 (Linux; U; Android 11; en_US)"
+                "28" -> "com.google.android.apps.youtube.vr/1.59.0 (Linux; U; Android 11; en_US)"
+                "5" -> "com.google.ios.youtube/19.09.3 (iPhone; CPU iPhone OS 17_3 like Mac OS X; en_US)"
+                "56" -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+                "21" -> "com.google.android.apps.youtube.music/6.02.53 (Linux; U; Android 13; en_US)"
+                "85" -> "Mozilla/5.0 (PlayStation 4 9.00) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+                else -> "google-play-services/24.16.16 (Linux; U; Android 14; en_US)"
+            }
+
+            val isWebClient = headerClientName == "56" || headerClientName == "85" || headerClientName == "67"
+            val reqBuilder = req.newBuilder()
+                .header("User-Agent", userAgent)
+                .header("Content-Type", "application/json")
+                .header("Accept", "*/*")
+                .header("X-YouTube-Client-Name", headerClientName)
+                .header("X-YouTube-Client-Version", headerClientVersion)
+
+            if (isWebClient) {
+                reqBuilder.header("Origin", "https://www.youtube.com")
+                reqBuilder.header("Referer", "https://www.youtube.com/")
+            }
+
+            val newReq = reqBuilder.build()
+            val response = chain.proceed(newReq)
+            if (!response.isSuccessful) {
+                val errBody = response.peekBody(1024).string()
+                Log.e("YtMainApi", "HTTP ${response.code} error for ${newReq.url}: $errBody")
+            }
+            response
+        }
+        .build()
+
+    return Retrofit.Builder()
+        .baseUrl("https://www.youtube.com/")
+        .client(client)
+        .addConverterFactory(GsonConverterFactory.create(gson))
+        .build()
+        .create(YtMainApi::class.java)
 }
 
 // --- Invidious API ---
 
-interface ytapi {
-    @GET("api/v1/search")
-    suspend fun search(
-        @Query("q") query: String,
-        @Query("type") type: String = "video"
-    ): List<InvidiousSearchItem>
-
-    @GET("api/v1/videos/{videoId}")
-    suspend fun getStream(@Path("videoId") videoId: String): InvidiousVideoResponse
+interface InvidiousApi {
+    @GET("api/v1/videos/{id}")
+    suspend fun getVideo(@Path("id") id: String): InvidiousVideoResponse
 }
 
-class InstanceFallbackIntercept : Interceptor {
-    private val hosts = listOf(
-        "invidious.private.coffee",
-        "invidious.as50640.net",
-        "inv.nadeko.net"
-    )
-
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val originalRequest = chain.request()
-        var lastException: Exception? = null
-
-        for (host in hosts) {
-            try {
-                val newUrl = originalRequest.url.newBuilder()
-                    .scheme("https")
-                    .host(host)
-                    .build()
-                val newRequest = originalRequest.newBuilder()
-                    .url(newUrl)
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                    .header("Accept", "application/json")
-                    .build()
-
-                val response = chain.proceed(newRequest)
-                if (response.isSuccessful) {
-                    val preview = response.peekBody(512).string().trim()
-                    if (preview.startsWith("[") || preview.startsWith("{")) {
-                        return response
-                    }
-                    lastException = IOException("Host $host returned non-JSON response")
-                } else {
-                    lastException = IOException("Host $host returned HTTP ${response.code}")
-                }
-                response.close()
-            } catch (e: Exception) {
-                lastException = e
-            }
-        }
-        throw lastException ?: IOException("All Invidious search servers failed")
-    }
-}
-
-fun buildytapi(): ytapi {
-    val gson = GsonBuilder()
-        .setLenient()
-        .create()
-
-    val client = OkHttpClient.Builder()
+fun buildInvidiousApi(baseUrl: String): InvidiousApi {
+    val gson = GsonBuilder().setLenient().create()
+    val client = getUnsafeOkHttpClientBuilder()
         .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .addInterceptor(InstanceFallbackIntercept())
+        .readTimeout(3, TimeUnit.SECONDS)
         .build()
 
     return Retrofit.Builder()
-        .baseUrl("https://invidious.private.coffee/")
+        .baseUrl(baseUrl)
         .client(client)
         .addConverterFactory(GsonConverterFactory.create(gson))
         .build()
-        .create(ytapi::class.java)
+        .create(InvidiousApi::class.java)
 }
 
 // --- Piped API ---
 
-data class PipedSearchResponse(
-    val items: List<PipedSearchItem>? = null
-)
-
-data class PipedSearchItem(
-    val url: String? = null,
-    val title: String? = null,
-    val uploaderName: String? = null,
-    val thumbnail: String? = null
-)
-
 data class PipedStreamResponse(
     val title: String? = null,
     val uploader: String? = null,
-    val audioStreams: List<PipedAudioStream>? = null
+    val audioStreams: List<PipedAudioStream>? = emptyList()
 )
 
 data class PipedAudioStream(
@@ -384,73 +352,61 @@ data class PipedAudioStream(
 )
 
 interface PipedApi {
-    @GET("search")
-    suspend fun search(
-        @Query("q") query: String,
-        @Query("filter") filter: String = "all"
-    ): PipedSearchResponse
-
-    @GET("streams/{videoId}")
-    suspend fun getStream(@Path("videoId") videoId: String): PipedStreamResponse
+    @GET("streams/{id}")
+    suspend fun getStreams(@Path("id") id: String): PipedStreamResponse
 }
 
-class PipedFallbackInterceptor : Interceptor {
-    private val hosts = listOf(
-        "pipedapi.adminforge.de",
-        "pipedapi.simplelogin.fr",
-        "api.piped.privacydev.net"
-    )
-
-    override fun intercept(chain: Interceptor.Chain): Response {
-        val originalRequest = chain.request()
-        var lastException: Exception? = null
-
-        for (host in hosts) {
-            try {
-                val newUrl = originalRequest.url.newBuilder()
-                    .scheme("https")
-                    .host(host)
-                    .build()
-                val newRequest = originalRequest.newBuilder()
-                    .url(newUrl)
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                    .header("Accept", "application/json")
-                    .build()
-
-                val response = chain.proceed(newRequest)
-                if (response.isSuccessful) {
-                    val preview = response.peekBody(512).string().trim()
-                    if (preview.startsWith("[") || preview.startsWith("{")) {
-                        return response
-                    }
-                    lastException = IOException("Host $host returned non-JSON")
-                } else {
-                    lastException = IOException("Host $host returned HTTP ${response.code}")
-                }
-                response.close()
-            } catch (e: Exception) {
-                lastException = e
-            }
-        }
-        throw lastException ?: IOException("All Piped servers failed")
-    }
-}
-
-fun buildPipedApi(): PipedApi {
-    val gson = GsonBuilder()
-        .setLenient()
-        .create()
-
-    val client = OkHttpClient.Builder()
+fun buildPipedApi(baseUrl: String): PipedApi {
+    val gson = GsonBuilder().setLenient().create()
+    val client = getUnsafeOkHttpClientBuilder()
         .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .addInterceptor(PipedFallbackInterceptor())
+        .readTimeout(3, TimeUnit.SECONDS)
         .build()
 
     return Retrofit.Builder()
-        .baseUrl("https://pipedapi.adminforge.de/")
+        .baseUrl(baseUrl)
         .client(client)
         .addConverterFactory(GsonConverterFactory.create(gson))
         .build()
         .create(PipedApi::class.java)
+}
+
+// --- Cobalt API ---
+
+data class CobaltRequest(
+    val url: String,
+    val downloadMode: String = "audio",
+    val audioFormat: String = "mp3"
+)
+
+data class CobaltResponse(
+    val url: String? = null,
+    val status: String? = null
+)
+
+interface CobaltApi {
+    @POST("https://api.cobalt.tools/")
+    suspend fun getStream(@Body request: CobaltRequest): CobaltResponse
+}
+
+fun buildCobaltApi(): CobaltApi {
+    val gson = GsonBuilder().setLenient().create()
+    val client = getUnsafeOkHttpClientBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val req = chain.request().newBuilder()
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .build()
+            chain.proceed(req)
+        }
+        .build()
+
+    return Retrofit.Builder()
+        .baseUrl("https://api.cobalt.tools/")
+        .client(client)
+        .addConverterFactory(GsonConverterFactory.create(gson))
+        .build()
+        .create(CobaltApi::class.java)
 }
